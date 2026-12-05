@@ -35,42 +35,26 @@ pub fn build_initial_pane(
     (container, pane, terminal)
 }
 
-/// Recursively find a VTE terminal widget in a widget subtree.
-pub fn find_terminal_in_widget(widget: &gtk4::Widget) -> Option<Terminal> {
-    if let Some(terminal) = widget.downcast_ref::<Terminal>() {
-        return Some(terminal.clone());
-    }
-    if let Some(scrolled) = widget.downcast_ref::<gtk4::ScrolledWindow>() {
-        return scrolled
-            .child()
-            .and_then(|c| find_terminal_in_widget(&c));
-    }
-    if let Some(overlay) = widget.downcast_ref::<gtk4::Overlay>() {
-        return overlay
-            .child()
-            .and_then(|c| find_terminal_in_widget(&c));
-    }
-    if let Some(paned) = widget.downcast_ref::<gtk4::Paned>() {
-        if let Some(start) = paned.start_child() {
-            if let Some(t) = find_terminal_in_widget(&start) {
-                return Some(t);
-            }
-        }
-        if let Some(end) = paned.end_child() {
-            if let Some(t) = find_terminal_in_widget(&end) {
-                return Some(t);
-            }
-        }
-        return None;
+/// Recursively find the first descendant widget of type `T` in a subtree.
+fn find_descendant<T: gtk4::glib::object::IsA<gtk4::Widget> + Clone>(
+    widget: &gtk4::Widget,
+) -> Option<T> {
+    if let Some(found) = widget.downcast_ref::<T>() {
+        return Some(found.clone());
     }
     let mut child = widget.first_child();
     while let Some(c) = child {
-        if let Some(terminal) = find_terminal_in_widget(&c) {
-            return Some(terminal);
+        if let Some(found) = find_descendant::<T>(&c) {
+            return Some(found);
         }
         child = c.next_sibling();
     }
     None
+}
+
+/// Recursively find a VTE terminal widget in a widget subtree.
+pub fn find_terminal_in_widget(widget: &gtk4::Widget) -> Option<Terminal> {
+    find_descendant::<Terminal>(widget)
 }
 
 /// Find the VTE terminal widget in the current notebook tab.
@@ -98,31 +82,31 @@ pub fn create_close_button_with_confirmation(
     let window_clone = window.clone();
 
     close_button.connect_clicked(move |_| {
-        if let Some(program_name) = has_foreground_process(&terminal_clone) {
-            let dialog = AlertDialog::builder()
-                .modal(true)
-                .message(s::DIALOG_CLOSE_TAB_TITLE)
-                .detail(&s::format_close_tab_message(&program_name))
-                .buttons([s::BUTTON_CANCEL, s::BUTTON_CLOSE])
-                .cancel_button(0)
-                .default_button(0)
-                .build();
-
-            let notebook_for_dialog = notebook_clone.clone();
-            let page_widget_for_dialog = page_widget_clone.clone();
-
-            dialog.choose(
-                Some(&window_clone),
-                None::<&gtk4::gio::Cancellable>,
-                move |response| {
-                    if response.ok() == Some(1) {
-                        close_tab(&notebook_for_dialog, &page_widget_for_dialog);
-                    }
-                },
-            );
-        } else {
+        let Some(program_name) = has_foreground_process(&terminal_clone) else {
             close_tab(&notebook_clone, &page_widget_clone);
-        }
+            return;
+        };
+        let dialog = AlertDialog::builder()
+            .modal(true)
+            .message(s::DIALOG_CLOSE_TAB_TITLE)
+            .detail(s::format_close_tab_message(&program_name))
+            .buttons([s::BUTTON_CANCEL, s::BUTTON_CLOSE])
+            .cancel_button(0)
+            .default_button(0)
+            .build();
+
+        let notebook_for_dialog = notebook_clone.clone();
+        let page_widget_for_dialog = page_widget_clone.clone();
+
+        dialog.choose(
+            Some(&window_clone),
+            None::<&gtk4::gio::Cancellable>,
+            move |response| {
+                if response.ok() == Some(1) {
+                    close_tab(&notebook_for_dialog, &page_widget_for_dialog);
+                }
+            },
+        );
     });
 
     close_button
@@ -130,26 +114,25 @@ pub fn create_close_button_with_confirmation(
 
 /// Close a tab and handle cleanup.
 pub fn close_tab(notebook: &Notebook, page_widget: &Box) {
-    let n_pages = notebook.n_pages();
-    for i in 0..n_pages {
-        if let Some(page) = notebook.nth_page(Some(i)) {
-            if page == *page_widget {
-                notebook.remove_page(Some(i));
-                if notebook.n_pages() == 0 {
-                    std::process::exit(0);
-                } else {
-                    notebook.set_show_tabs(notebook.n_pages() > 1);
-                    if let Some(current_page) = notebook.current_page() {
-                        if let Some(page) = notebook.nth_page(Some(current_page)) {
-                            if let Some(terminal) = find_terminal_in_widget(&page) {
-                                terminal.grab_focus();
-                            }
-                        }
-                    }
-                }
-                return;
-            }
+    for i in 0..notebook.n_pages() {
+        let Some(page) = notebook.nth_page(Some(i)) else {
+            continue;
+        };
+        if page != *page_widget {
+            continue;
         }
+        notebook.remove_page(Some(i));
+        if notebook.n_pages() == 0 {
+            std::process::exit(0);
+        }
+        notebook.set_show_tabs(notebook.n_pages() > 1);
+        if let Some(current) = notebook.current_page()
+            && let Some(page) = notebook.nth_page(Some(current))
+            && let Some(terminal) = find_terminal_in_widget(&page)
+        {
+            terminal.grab_focus();
+        }
+        return;
     }
 }
 
@@ -165,35 +148,59 @@ pub fn setup_tab_title_update(
     let window_clone = window.clone();
 
     terminal.connect_notify_local(Some("window-title"), move |terminal, _pspec| {
-        let title = terminal.property::<Option<String>>("window-title");
-        if let Some(title) = title {
-            let n_pages = notebook_clone.n_pages();
-            for i in 0..n_pages {
-                if let Some(page) = notebook_clone.nth_page(Some(i)) {
-                    if page == page_widget_clone {
-                        if let Some(tab_label_widget) = notebook_clone.tab_label(&page_widget_clone)
-                        {
-                            if let Some(tab_box) = tab_label_widget.downcast_ref::<Box>() {
-                                let mut child = tab_box.first_child();
-                                while let Some(widget) = child {
-                                    if let Some(label) = widget.downcast_ref::<Label>() {
-                                        label.set_text(&title);
-                                        break;
-                                    }
-                                    child = widget.next_sibling();
-                                }
-                            }
-                        }
-
-                        if Some(i) == notebook_clone.current_page() {
-                            window_clone.set_title(Some(&format!("NTerm - {}", title)));
-                        }
-                        break;
-                    }
-                }
+        let Some(title) = terminal.property::<Option<String>>("window-title") else {
+            return;
+        };
+        for i in 0..notebook_clone.n_pages() {
+            let Some(page) = notebook_clone.nth_page(Some(i)) else {
+                continue;
+            };
+            if page != page_widget_clone {
+                continue;
             }
+            if let Some(tab_box) = notebook_clone
+                .tab_label(&page_widget_clone)
+                .and_then(|w| w.downcast::<Box>().ok())
+                && let Some(label) = find_descendant::<Label>(tab_box.upcast_ref::<gtk4::Widget>())
+            {
+                label.set_text(&title);
+            }
+            if Some(i) == notebook_clone.current_page() {
+                window_clone.set_title(Some(&format!("NTerm - {}", title)));
+            }
+            break;
         }
     });
+}
+
+/// Shared handling of a `close_leaf` result: refocus, update tab state,
+/// close the tab if the pane tree is gone, then refresh the UI.
+fn handle_close_leaf_result(
+    result: Result<Option<Terminal>, ()>,
+    notebook: &Notebook,
+    tabs: &Rc<RefCell<Vec<TabState>>>,
+    container: &Box,
+    focused: Option<&Rc<RefCell<Option<Terminal>>>>,
+    refresh: &Rc<dyn Fn()>,
+) {
+    match result {
+        Ok(Some(new_focus)) => {
+            super::leaf::deferred_grab_focus(&new_focus);
+            if let Some(focused) = focused {
+                *focused.borrow_mut() = Some(new_focus.clone());
+            }
+            let mut tabs_mut = tabs.borrow_mut();
+            if let Some(pos) = tabs_mut.iter().position(|t| t.container == *container) {
+                tabs_mut[pos].primary_terminal = new_focus;
+            }
+        }
+        Ok(None) => {
+            tabs.borrow_mut().retain(|t| t.container != *container);
+            close_tab(notebook, container);
+        }
+        Err(()) => {}
+    }
+    refresh();
 }
 
 pub fn do_close_pane_inner(
@@ -204,33 +211,11 @@ pub fn do_close_pane_inner(
     focused: &Rc<RefCell<Option<Terminal>>>,
     refresh: &Rc<dyn Fn()>,
 ) {
-    let focus = match focused.borrow().clone() {
-        Some(t) => t,
-        None => return,
+    let Some(focus) = focused.borrow().clone() else {
+        return;
     };
-    match close_leaf(pane, container, &focus) {
-        Ok(Some(new_focus)) => {
-            super::leaf::deferred_grab_focus(&new_focus);
-            *focused.borrow_mut() = Some(new_focus.clone());
-            {
-                let mut tabs_mut = tabs.borrow_mut();
-                if let Some(pos) = tabs_mut.iter().position(|t| t.container == *container) {
-                    tabs_mut[pos].primary_terminal = new_focus;
-                }
-            }
-        }
-        Ok(None) => {
-            {
-                let mut tabs_mut = tabs.borrow_mut();
-                if let Some(pos) = tabs_mut.iter().position(|t| t.container == *container) {
-                    tabs_mut.remove(pos);
-                }
-            }
-            close_tab(notebook, container);
-        }
-        Err(()) => {}
-    }
-    refresh();
+    let result = close_leaf(pane, container, &focus);
+    handle_close_leaf_result(result, notebook, tabs, container, Some(focused), refresh);
 }
 
 /// Handle a child_exited: close the leaf and collapse or close the tab.
@@ -241,37 +226,17 @@ pub fn handle_leaf_exit(
     terminal: &Terminal,
     refresh: &Rc<dyn Fn()>,
 ) {
-    let (pane, container_clone) = {
+    let pane = {
         let tb = tabs.borrow();
-        match tb.iter().find(|t| t.container == *container) {
-            Some(t) => (t.pane.clone(), t.container.clone()),
-            None => return,
-        }
+        let Some(t) = tb.iter().find(|t| t.container == *container) else {
+            return;
+        };
+        t.pane.clone()
     };
     if !leaf_contains(&pane, terminal) {
         return;
     }
     // PTY is already closed by the time child_exited fires; nothing to do.
-    match close_leaf(&pane, &container_clone, terminal) {
-        Ok(Some(new_focus)) => {
-            super::leaf::deferred_grab_focus(&new_focus);
-            {
-                let mut tabs_mut = tabs.borrow_mut();
-                if let Some(pos) = tabs_mut.iter().position(|t| t.container == *container) {
-                    tabs_mut[pos].primary_terminal = new_focus;
-                }
-            }
-        }
-        Ok(None) => {
-            {
-                let mut tabs_mut = tabs.borrow_mut();
-                if let Some(pos) = tabs_mut.iter().position(|t| t.container == *container) {
-                    tabs_mut.remove(pos);
-                }
-            }
-            close_tab(notebook, container);
-        }
-        Err(()) => {}
-    }
-    refresh();
+    let result = close_leaf(&pane, container, terminal);
+    handle_close_leaf_result(result, notebook, tabs, container, None, refresh);
 }
