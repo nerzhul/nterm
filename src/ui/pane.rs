@@ -135,8 +135,8 @@ pub fn configure_paned_position(paned: &Paned, dir: SplitDir) {
         if done.get() {
             return;
         }
-        let w = p.allocated_width();
-        let h = p.allocated_height();
+        let w = p.width();
+        let h = p.height();
         if w > 0 || h > 0 {
             match dir {
                 SplitDir::Vertical => p.set_position(w / 2),

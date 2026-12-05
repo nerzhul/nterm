@@ -16,7 +16,7 @@ pub fn focus_direction(
     axis: FocusAxis,
 ) -> Option<Terminal> {
     // Collect (terminal, rect) for each leaf, where rect is in the page
-    // container's coordinate system. translate_coordinates is GTK4's
+    // container's coordinate system. compute_point is GTK4's
     // canonical way to do this.
     let page_widget = root.borrow().widget();
     let mut leaves: Vec<(Terminal, gtk4::gdk::Rectangle)> = Vec::new();
@@ -80,9 +80,9 @@ fn collect_leaf_rects_depth(
         };
         (k, w)
     };
-    if let Some((x, y)) = widget.translate_coordinates(page_widget, 0.0, 0.0) {
-        let alloc = widget.allocation();
-        let rect = gtk4::gdk::Rectangle::new(x as i32, y as i32, alloc.width(), alloc.height());
+    let origin = gtk4::graphene::Point::new(0.0, 0.0);
+    if let Some(p) = widget.compute_point(page_widget, &origin) {
+        let rect = gtk4::gdk::Rectangle::new(p.x() as i32, p.y() as i32, widget.width(), widget.height());
         match kind {
             Kind::Leaf(t) => out.push((t, rect)),
             Kind::Split(first, second) => {

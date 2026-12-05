@@ -376,37 +376,37 @@ fn do_close_pane(
         (tb[idx].container.clone(), tb[idx].pane.clone())
     };
     if let Some(program_name) = has_foreground_process(&focus) {
-        let dialog = gtk4::MessageDialog::builder()
-            .transient_for(window)
+        let dialog = gtk4::AlertDialog::builder()
             .modal(true)
-            .message_type(gtk4::MessageType::Warning)
-            .buttons(gtk4::ButtonsType::None)
-            .text(crate::strings::DIALOG_CLOSE_TAB_TITLE)
-            .secondary_text(&crate::strings::format_close_tab_message(&program_name))
+            .message(crate::strings::DIALOG_CLOSE_TAB_TITLE)
+            .detail(&crate::strings::format_close_tab_message(&program_name))
+            .buttons([crate::strings::BUTTON_CANCEL, crate::strings::BUTTON_CLOSE])
+            .cancel_button(0)
+            .default_button(0)
             .build();
-        dialog.add_button(crate::strings::BUTTON_CANCEL, gtk4::ResponseType::Cancel);
-        dialog.add_button(crate::strings::BUTTON_CLOSE, gtk4::ResponseType::Accept);
-        dialog.set_default_response(gtk4::ResponseType::Cancel);
         let nb_d = notebook.clone();
         let tabs_d = tabs.clone();
         let container_d = container.clone();
         let pane_d = pane.clone();
         let focused_d = focused.clone();
         let refresh_d = refresh.clone();
-        dialog.connect_response(move |dialog, response| {
-            if response == gtk4::ResponseType::Accept {
-                do_close_pane_inner(
-                    &nb_d,
-                    &tabs_d,
-                    &container_d,
-                    &pane_d,
-                    &focused_d,
-                    &refresh_d,
-                );
-            }
-            dialog.close();
-        });
-        dialog.show();
+        let window_d = window.clone();
+        dialog.choose(
+            Some(&window_d),
+            None::<&gtk4::gio::Cancellable>,
+            move |response| {
+                if response.ok() == Some(1) {
+                    do_close_pane_inner(
+                        &nb_d,
+                        &tabs_d,
+                        &container_d,
+                        &pane_d,
+                        &focused_d,
+                        &refresh_d,
+                    );
+                }
+            },
+        );
     } else {
         do_close_pane_inner(notebook, tabs, &container, &pane, focused, refresh);
     }

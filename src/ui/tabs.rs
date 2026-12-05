@@ -2,10 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{
-    ApplicationWindow, Box, Button, ButtonsType, Label, MessageDialog, MessageType, Notebook,
-    Orientation, ResponseType,
-};
+use gtk4::{AlertDialog, ApplicationWindow, Box, Button, Label, Notebook, Orientation};
 use vte4::Terminal;
 
 use crate::config::Config;
@@ -102,30 +99,27 @@ pub fn create_close_button_with_confirmation(
 
     close_button.connect_clicked(move |_| {
         if let Some(program_name) = has_foreground_process(&terminal_clone) {
-            let dialog = MessageDialog::builder()
-                .transient_for(&window_clone)
+            let dialog = AlertDialog::builder()
                 .modal(true)
-                .message_type(MessageType::Warning)
-                .buttons(ButtonsType::None)
-                .text(s::DIALOG_CLOSE_TAB_TITLE)
-                .secondary_text(&s::format_close_tab_message(&program_name))
+                .message(s::DIALOG_CLOSE_TAB_TITLE)
+                .detail(&s::format_close_tab_message(&program_name))
+                .buttons([s::BUTTON_CANCEL, s::BUTTON_CLOSE])
+                .cancel_button(0)
+                .default_button(0)
                 .build();
-
-            dialog.add_button(s::BUTTON_CANCEL, ResponseType::Cancel);
-            dialog.add_button(s::BUTTON_CLOSE, ResponseType::Accept);
-            dialog.set_default_response(ResponseType::Cancel);
 
             let notebook_for_dialog = notebook_clone.clone();
             let page_widget_for_dialog = page_widget_clone.clone();
 
-            dialog.connect_response(move |dialog, response| {
-                if response == ResponseType::Accept {
-                    close_tab(&notebook_for_dialog, &page_widget_for_dialog);
-                }
-                dialog.close();
-            });
-
-            dialog.show();
+            dialog.choose(
+                Some(&window_clone),
+                None::<&gtk4::gio::Cancellable>,
+                move |response| {
+                    if response.ok() == Some(1) {
+                        close_tab(&notebook_for_dialog, &page_widget_for_dialog);
+                    }
+                },
+            );
         } else {
             close_tab(&notebook_clone, &page_widget_clone);
         }
